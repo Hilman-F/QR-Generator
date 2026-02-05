@@ -33,39 +33,77 @@ def load_font(size, font_file=None, is_italic=False):
 
 def process_embedded_logo(uploaded_file, target_size, style, stroke_width=4):
     try:
+        # Buka gambar dan pastikan mode RGBA (agar support transparansi)
         img = Image.open(uploaded_file).convert("RGBA")
     except:
         return Image.new("RGBA", (target_size, target_size), (0,0,0,0))
 
-    if style != "none": inner_size = target_size - (stroke_width * 2)
-    else: inner_size = target_size
-    if inner_size <= 1: inner_size = 1
+    # --- 1. RESIZE GAMBAR ---
+    # Paksa gambar menjadi persegi sesuai target_size agar crop lingkaran sempurna
+    img = img.resize((target_size, target_size), Image.LANCZOS)
     
-    img = img.resize((inner_size, inner_size), Image.LANCZOS)
-    
-    if style == "none": return img
+    # Jika style 'none', kembalikan gambar resized apa adanya
+    if style == "none":
+        return img
+
+    # --- 2. STYLE: SQUARE (KOTAK) ---
     elif style == "square":
+        # Buat background putih (supaya QR code di belakangnya tertutup sempurna)
         bg = Image.new("RGBA", (target_size, target_size), (255, 255, 255, 255))
-        pos = ((target_size - inner_size) // 2, (target_size - inner_size) // 2)
-        bg.paste(img, pos, img)
+        # Tempel gambar di atas background putih
+        bg.paste(img, (0, 0), img)
         return bg
+
+    # --- 3. STYLE: CIRCLE (LINGKARAN) - BAGIAN YANG DIPERBAIKI ---
     elif style == "circle":
-        bg = Image.new("RGBA", (target_size, target_size), (255, 255, 255, 255))
-        mask = Image.new("L", (target_size, target_size), 0)
-        ImageDraw.Draw(mask).ellipse((0, 0, target_size, target_size), fill=255)
-        bg.putalpha(mask)
-        pos = ((target_size - inner_size) // 2, (target_size - inner_size) // 2)
-        bg.paste(img, pos, img)
-        return bg
+        # A. Buat gambar kosong transparan sebagai wadah akhir
+        output = Image.new("RGBA", (target_size, target_size), (0, 0, 0, 0))
+        
+        # B. Buat Masking (Cetakan) Lingkaran
+        # Kita buat ukuran 4x lipat lalu di-resize ke ukuran asli supaya pinggiran HALUS (Anti-aliasing)
+        mask = Image.new("L", (target_size * 4, target_size * 4), 0)
+        draw_mask = ImageDraw.Draw(mask)
+        draw_mask.ellipse((0, 0, target_size * 4, target_size * 4), fill=255)
+        mask = mask.resize((target_size, target_size), Image.LANCZOS)
+        
+        # C. Terapkan Masking
+        # Tempel gambar 'img' ke 'output' HANYA pada area putih di 'mask'
+        output.paste(img, (0, 0), mask)
+        
+        # D. Opsional: Tambahkan border putih tipis di lingkaran agar kontras dengan QR
+        # (Jika tidak ingin border, hapus blok kode "border_circle" ini)
+        border_circle = Image.new("RGBA", (target_size, target_size), (0,0,0,0))
+        draw_border = ImageDraw.Draw(border_circle)
+        # Gambar lingkaran putih di belakang sedikit
+        # Agar logo tidak menyatu dengan dot hitam QR Code
+        stroke_w = max(1, int(target_size * 0.05)) # 5% stroke
+        
+        # Buat background lingkaran putih dulu
+        bg_white_circle = Image.new("RGBA", (target_size, target_size), (0,0,0,0))
+        mask_bg = mask.copy()
+        bg_white_circle.paste((255,255,255,255), (0,0), mask_bg)
+        
+        # Gabungkan: Putih di bawah, Gambar terpotong di atas
+        final_circle = Image.alpha_composite(bg_white_circle, output)
+        return final_circle
+
+    # --- 4. STYLE: OUTLINE (KOTAK DENGAN BORDER PUTIH TEBAL) ---
     elif style == "outline":
-        canvas = Image.new("RGBA", (inner_size + stroke_width*2, inner_size + stroke_width*2), (0,0,0,0))
-        alpha = img.split()[3]
-        for dx in range(-stroke_width, stroke_width + 1):
-            for dy in range(-stroke_width, stroke_width + 1):
-                if dx*dx + dy*dy <= stroke_width*stroke_width:
-                    canvas.paste((255,255,255,255), (dx+stroke_width, dy+stroke_width), alpha)
-        canvas.paste(img, (stroke_width, stroke_width), img)
-        return canvas.resize((target_size, target_size), Image.LANCZOS)
+        # Buat kanvas putih seukuran target
+        bg = Image.new("RGBA", (target_size, target_size), (255, 255, 255, 255))
+        
+        # Hitung ukuran gambar dalam (dikurangi stroke)
+        inner_size = target_size - (stroke_width * 2)
+        if inner_size < 1: inner_size = 1
+        
+        # Resize gambar asli lebih kecil
+        img_small = img.resize((inner_size, inner_size), Image.LANCZOS)
+        
+        # Tempel di tengah
+        pos = (stroke_width, stroke_width)
+        bg.paste(img_small, pos, img_small)
+        return bg
+
     return img
 
 def draw_text_with_spacing(draw, xy, text, font, fill, char_spacing, is_bold=False, is_underline=False):
